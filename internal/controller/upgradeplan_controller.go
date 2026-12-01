@@ -58,6 +58,7 @@ var blockedReasons = map[string]bool{
 	reasonUnsupportedKubernetes: true,
 	reasonIncompatibleVersions:  true,
 	reasonUpgradeRefused:        true,
+	reasonGateInvalid:           true,
 }
 
 const (
@@ -77,6 +78,8 @@ const (
 	reasonUpgradeRefused        = "UpgradeRefused"
 	reasonUpgradeFailed         = "UpgradeFailed"
 	reasonNodeHeld              = "NodeHeld"
+	reasonWaitingForGate        = "WaitingForGate"
+	reasonGateInvalid           = "GateInvalid"
 )
 
 type UpgradePlanReconciler struct {
@@ -279,6 +282,20 @@ func (r *UpgradePlanReconciler) startNext(
 		return ctrl.Result{}, err
 	} else if !gate.passed() {
 		r.setPhase(plan, upgradev1alpha1.PlanPhaseWaiting, reasonWaitingForCluster, gate.reason)
+
+		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
+	}
+
+	// uncached: gated kinds are not in the manager's cache, and a stale read here is unsafe
+	if gate, err := resourceGates(ctx, uncached(r.APIReader, r.Client), plan.Spec.Gates); err != nil {
+		return ctrl.Result{}, err
+	} else if !gate.passed() {
+		reason := reasonWaitingForGate
+		if gate.invalid {
+			reason = reasonGateInvalid
+		}
+
+		r.setPhase(plan, upgradev1alpha1.PlanPhaseWaiting, reason, gate.reason)
 
 		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
 	}

@@ -143,6 +143,41 @@ type UpgradePlanSpec struct {
 	// +kubebuilder:default=true
 	// +optional
 	AutoRollback *bool `json:"autoRollback,omitempty"`
+
+	// Conditions on cluster objects that must hold before any node or
+	// Kubernetes step starts. A failing gate keeps the plan Waiting. The
+	// controller needs get and list on each gated resource; grant it separately.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	Gates []ResourceGate `json:"gates,omitempty"`
+}
+
+// ResourceGate: every object of the kind must satisfy the expression. No
+// objects pass. An object the expression cannot evaluate fails.
+type ResourceGate struct {
+	// Shown in status when the gate blocks.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Name string `json:"name"`
+
+	// e.g. "longhorn.io/v1beta2", or "v1" for the core group.
+	// +kubebuilder:validation:MinLength=1
+	APIVersion string `json:"apiVersion"`
+
+	// e.g. "Volume".
+	// +kubebuilder:validation:MinLength=1
+	Kind string `json:"kind"`
+
+	// Only objects in this namespace. Empty: all namespaces, or a cluster-scoped kind.
+	// +optional
+	Namespace string `json:"namespace,omitempty"`
+
+	// CEL returning a bool, with the object as `object`, e.g.
+	// `object.status.state != "attached" || object.status.robustness == "healthy"`.
+	// +kubebuilder:validation:MinLength=1
+	Expression string `json:"expression"`
 }
 
 // UpgradeTimeouts are in minutes.

@@ -568,3 +568,65 @@ func TestHoldAnnotationStopsTheKubernetesUpgrade(t *testing.T) {
 			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.rollouts), reasonNodeHeld)
 	}
 }
+
+func TestResourceGateStopsAndReleasesTheTalosUpgrade(t *testing.T) {
+	ctx := context.Background()
+
+	plan := &upgradev1alpha1.UpgradePlan{
+		ObjectMeta: metav1.ObjectMeta{Name: upgradev1alpha1.UpgradePlanName},
+		Spec: upgradev1alpha1.UpgradePlanSpec{
+			TalosVersion: talos1142, InstallerImageBase: "example.com/installer",
+			Gates: []upgradev1alpha1.ResourceGate{{
+				Name: "storage", APIVersion: "v1", Kind: "ConfigMap", Namespace: "storage",
+				Expression: `object.data.healthy == "true"`,
+			}},
+		},
+	}
+	state := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "volume-0", Namespace: "storage"},
+		Data:       map[string]string{"healthy": "false"},
+	}
+	c := fake.NewClientBuilder().WithScheme(upgradeScheme(t)).WithObjects(plan, heldWorker("false"), state).
+		WithStatusSubresource(&upgradev1alpha1.UpgradePlan{}).Build()
+	talos := &fakeTalos{version: "v1.14.0", healthy: true}
+	r := &UpgradePlanReconciler{Client: c, talos: talos}
+
+	stored := reconcileAndGet(t, r)
+	if stored.Status.Reason != reasonWaitingForGate || len(talos.upgrades) != 0 {
+		t.Fatalf("plan = %s/%s (%s), upgrade calls = %d, want Waiting/%s and none",
+			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.upgrades), reasonWaitingForGate)
+	}
+
+	state.Data["healthy"] = "true"
+	if err := c.Update(ctx, state); err != nil {
+		t.Fatal(err)
+	}
+
+	stored = reconcileAndGet(t, r)
+	if len(talos.upgrades) != 1 || stored.Status.Nodes[0].Phase != upgradev1alpha1.NodePhaseUpgrading {
+		t.Errorf("upgrade calls = %d, node %s (%s), want 1 and Upgrading once the gate passes",
+			len(talos.upgrades), stored.Status.Nodes[0].Phase, stored.Status.Nodes[0].Message)
+	}
+}
+
+func TestInvalidResourceGateBlocksTheKubernetesUpgrade(t *testing.T) {
+	plan := &upgradev1alpha1.UpgradePlan{
+		ObjectMeta: metav1.ObjectMeta{Name: upgradev1alpha1.UpgradePlanName},
+		Spec: upgradev1alpha1.UpgradePlanSpec{
+			KubernetesVersion: k8s1359,
+			Gates: []upgradev1alpha1.ResourceGate{{
+				Name: "volumes", APIVersion: "v1", Kind: "ConfigMap", Expression: "object.data ==",
+			}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(upgradeScheme(t)).WithObjects(plan, heldWorker("false")).
+		WithStatusSubresource(&upgradev1alpha1.UpgradePlan{}).Build()
+	talos := &fakeTalos{version: talos1142, controlPlane: "v1.34.2", healthy: true}
+	r := &UpgradePlanReconciler{Client: c, talos: talos}
+
+	stored := reconcileAndGet(t, r)
+	if stored.Status.Reason != reasonGateInvalid || len(talos.rollouts) != 0 {
+		t.Errorf("plan = %s/%s (%s), rollouts = %d, want Waiting/%s and none",
+			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.rollouts), reasonGateInvalid)
+	}
+}

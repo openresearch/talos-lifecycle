@@ -99,6 +99,53 @@ the interval is up. Point `TALOS_RELEASE_URL`
 and `KUBERNETES_RELEASE_URL` (chart: `upgrade.releaseFeeds`) at a mirror in the
 same format if needed.
 
+### Gates
+
+A gate holds every node and Kubernetes step until all objects of a kind
+satisfy a CEL expression, e.g. until no Longhorn volume is rebuilding:
+
+```yaml
+spec:
+  gates:
+    - name: longhorn-volumes-healthy
+      apiVersion: longhorn.io/v1beta2
+      kind: Volume
+      namespace: longhorn-system      # empty: all namespaces
+      expression: object.status.state != "attached" || object.status.robustness == "healthy"
+```
+
+The plan waits with reason `WaitingForGate` and names the first failing
+object. No objects pass; an object the expression cannot evaluate fails. A
+gate that cannot work (unknown kind, no permission, bad expression) waits
+with `GateInvalid` and raises `TalosUpgradePlanBlocked`.
+
+The controller reads gated kinds with its own ServiceAccount, so grant it
+`get` and `list` on each, next to the plan:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: talos-lifecycle-gates
+rules:
+  - apiGroups: [longhorn.io]
+    resources: [volumes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: talos-lifecycle-gates
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: talos-lifecycle-gates
+subjects:
+  - kind: ServiceAccount
+    name: talos-lifecycle-controller-manager
+    namespace: talos-lifecycle-system
+```
+
 ## Machine config
 
 The config tree in Git holds Talos patches, applied onto each node's own
