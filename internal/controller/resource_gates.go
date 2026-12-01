@@ -45,6 +45,10 @@ func resourceGates(ctx context.Context, c client.Reader, gates []upgradev1alpha1
 			return gateResult{}, err
 		}
 
+		if !result.passed() {
+			result.gate = gates[i].Name
+		}
+
 		if result.invalid {
 			return result, nil
 		}

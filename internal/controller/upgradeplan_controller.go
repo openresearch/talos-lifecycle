@@ -365,6 +365,11 @@ func (r *UpgradePlanReconciler) waitForGates(ctx context.Context, plan *upgradev
 
 	r.setPhase(plan, upgradev1alpha1.PlanPhaseWaiting, reason, gate.reason)
 
+	// an invalid gate already raises the blocked alert
+	if !gate.invalid {
+		metricGateWaiting.WithLabelValues(gate.gate).Set(1)
+	}
+
 	return true, nil
 }
 
@@ -577,6 +582,7 @@ func (r *UpgradePlanReconciler) setPhase(plan *upgradev1alpha1.UpgradePlan, phas
 	}
 
 	metricPlanBlocked.Reset()
+	metricGateWaiting.Reset()
 
 	if blockedReasons[reason] {
 		metricPlanBlocked.WithLabelValues(reason).Set(1)

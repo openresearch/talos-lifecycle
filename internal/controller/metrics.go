@@ -20,6 +20,10 @@ var (
 		Name: "talos_lifecycle_plan_blocked",
 		Help: "1 for the reason the plan waits on an operator (incompatible or unsupported versions, downgrade, refused upgrade).",
 	}, []string{"reason"})
+	metricGateWaiting = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "talos_lifecycle_plan_gate_waiting",
+		Help: "1 for the spec.gates entry the next upgrade step waits on, by gate name.",
+	}, []string{"gate"})
 	metricNodes = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "talos_lifecycle_nodes",
 		Help: "Number of cluster nodes per upgrade phase.",
@@ -63,6 +67,7 @@ func registerUpgradeMetrics() {
 		metrics.Registry.MustRegister(
 			metricPlanFrozen,
 			metricPlanBlocked,
+			metricGateWaiting,
 			metricNodes,
 			metricNodesHeld,
 			metricUpgradesTotal,

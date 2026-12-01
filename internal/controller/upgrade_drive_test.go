@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	talosruntime "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -597,6 +598,10 @@ func TestResourceGateStopsAndReleasesTheTalosUpgrade(t *testing.T) {
 			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.upgrades), reasonWaitingForGate)
 	}
 
+	if got := testutil.ToFloat64(metricGateWaiting.WithLabelValues("storage")); got != 1 {
+		t.Errorf("gate_waiting{gate=storage} = %v, want 1 while the gate blocks", got)
+	}
+
 	state.Data["healthy"] = "true"
 	if err := c.Update(ctx, state); err != nil {
 		t.Fatal(err)
@@ -606,6 +611,10 @@ func TestResourceGateStopsAndReleasesTheTalosUpgrade(t *testing.T) {
 	if len(talos.upgrades) != 1 || stored.Status.Nodes[0].Phase != upgradev1alpha1.NodePhaseUpgrading {
 		t.Errorf("upgrade calls = %d, node %s (%s), want 1 and Upgrading once the gate passes",
 			len(talos.upgrades), stored.Status.Nodes[0].Phase, stored.Status.Nodes[0].Message)
+	}
+
+	if n := testutil.CollectAndCount(metricGateWaiting); n != 0 {
+		t.Errorf("gate_waiting has %d series after the gate passed, want none", n)
 	}
 }
 
@@ -628,6 +637,14 @@ func TestInvalidResourceGateBlocksTheKubernetesUpgrade(t *testing.T) {
 	if stored.Status.Reason != reasonGateInvalid || len(talos.rollouts) != 0 {
 		t.Errorf("plan = %s/%s (%s), rollouts = %d, want Waiting/%s and none",
 			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.rollouts), reasonGateInvalid)
+	}
+
+	if got := testutil.ToFloat64(metricPlanBlocked.WithLabelValues(reasonGateInvalid)); got != 1 {
+		t.Errorf("plan_blocked{reason=%s} = %v, want 1", reasonGateInvalid, got)
+	}
+
+	if n := testutil.CollectAndCount(metricGateWaiting); n != 0 {
+		t.Errorf("gate_waiting has %d series for an invalid gate, want none: it alerts as blocked", n)
 	}
 }
 

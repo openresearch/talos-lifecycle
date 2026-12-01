@@ -120,6 +120,8 @@ recorded as started. A kind with no objects passes; an object the expression
 cannot evaluate fails. A gate that cannot work (unknown kind or version, no
 permission, bad expression) waits with `GateInvalid` and raises
 `TalosUpgradePlanBlocked`, even while another gate is waiting.
+A gate that keeps a step waiting for 2 hours raises `TalosUpgradeGateWaiting`
+(metric `talos_lifecycle_plan_gate_waiting{gate}`).
 
 The controller reads gated kinds with its own ServiceAccount, so grant it
 `get` and `list` on each, next to the plan:
