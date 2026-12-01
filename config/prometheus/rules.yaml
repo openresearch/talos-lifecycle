@@ -36,6 +36,19 @@ spec:
               node refused, such as an image that does not exist). Status message on
               `kubectl get upgradeplan cluster -o yaml` says what to change.
 
+        - alert: TalosUpgradeGateWaiting
+          expr: talos_lifecycle_plan_gate_waiting == 1
+          for: 2h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Upgrades wait on gate {{ $labels.gate }}"
+            description: >-
+              The next Talos or Kubernetes step has waited on this spec.gates
+              entry for 2 hours. A rebuild or rollout normally clears it sooner.
+              The status message on `kubectl get upgradeplan cluster -o yaml`
+              names the first failing object.
+
         - alert: TalosUpgradeFailed
           expr: increase(talos_lifecycle_upgrades_total{result="failure"}[1h]) > 0
           labels:

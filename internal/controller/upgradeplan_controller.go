@@ -58,6 +58,7 @@ var blockedReasons = map[string]bool{
 	reasonUnsupportedKubernetes: true,
 	reasonIncompatibleVersions:  true,
 	reasonUpgradeRefused:        true,
+	reasonGateInvalid:           true,
 }
 
 const (
@@ -77,6 +78,8 @@ const (
 	reasonUpgradeRefused        = "UpgradeRefused"
 	reasonUpgradeFailed         = "UpgradeFailed"
 	reasonNodeHeld              = "NodeHeld"
+	reasonWaitingForGate        = "WaitingForGate"
+	reasonGateInvalid           = "GateInvalid"
 )
 
 type UpgradePlanReconciler struct {
@@ -283,6 +286,12 @@ func (r *UpgradePlanReconciler) startNext(
 		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
 	}
 
+	if wait, err := r.waitForGates(ctx, plan); err != nil {
+		return ctrl.Result{}, err
+	} else if wait {
+		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
+	}
+
 	if next != nil {
 		if next.Role == upgradev1alpha1.RoleControlPlane {
 			if result, err := r.controlPlaneReady(ctx, plan); err != nil {
@@ -338,6 +347,30 @@ func (r *UpgradePlanReconciler) startNext(
 		fmt.Sprintf("upgrading kubernetes to %s", plan.Spec.KubernetesVersion))
 
 	return r.startKubernetesUpgrade(ctx, plan)
+}
+
+// waitForGates checks spec.gates and sets the plan Waiting if one blocks. Like
+// yieldToConfig it runs again right before a start is persisted.
+func (r *UpgradePlanReconciler) waitForGates(ctx context.Context, plan *upgradev1alpha1.UpgradePlan) (bool, error) {
+	// uncached: gated kinds are not in the manager's cache, and a stale read here is unsafe
+	gate, err := resourceGates(ctx, uncached(r.APIReader, r.Client), plan.Spec.Gates)
+	if err != nil || gate.passed() {
+		return false, err
+	}
+
+	reason := reasonWaitingForGate
+	if gate.invalid {
+		reason = reasonGateInvalid
+	}
+
+	r.setPhase(plan, upgradev1alpha1.PlanPhaseWaiting, reason, gate.reason)
+
+	// an invalid gate already raises the blocked alert
+	if !gate.invalid {
+		metricGateWaiting.WithLabelValues(gate.gate).Set(1)
+	}
+
+	return true, nil
 }
 
 // yieldToConfig is called again right before a start is persisted: the gates can take minutes.
@@ -549,6 +582,7 @@ func (r *UpgradePlanReconciler) setPhase(plan *upgradev1alpha1.UpgradePlan, phas
 	}
 
 	metricPlanBlocked.Reset()
+	metricGateWaiting.Reset()
 
 	if blockedReasons[reason] {
 		metricPlanBlocked.WithLabelValues(reason).Set(1)

@@ -28,6 +28,12 @@ func (r *UpgradePlanReconciler) startKubernetesUpgrade(
 		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
 	}
 
+	if wait, err := r.waitForGates(ctx, plan); err != nil {
+		return ctrl.Result{}, err
+	} else if wait {
+		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
+	}
+
 	transitionKubernetes(&plan.Status.Kubernetes, upgradev1alpha1.NodePhaseUpgrading, "upgrade started")
 	plan.Status.Kubernetes.StartedAt = metav1.Now()
 	plan.Status.Kubernetes.TargetVersion = plan.Spec.KubernetesVersion

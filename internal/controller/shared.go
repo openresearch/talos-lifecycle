@@ -18,6 +18,10 @@ import (
 
 type gateResult struct {
 	reason string
+	// the gate's own configuration is wrong: it will not clear by itself
+	invalid bool
+	// the spec.gates entry that blocks, if any
+	gate string
 }
 
 func (g gateResult) passed() bool { return g.reason == "" }

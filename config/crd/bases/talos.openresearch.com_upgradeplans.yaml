@@ -86,6 +86,51 @@ spec:
                 - required
                 - disabled
                 type: string
+              gates:
+                description: |-
+                  Conditions on cluster objects that must hold before any node or
+                  Kubernetes step starts. A failing gate keeps the plan Waiting. The
+                  controller needs get and list on each gated resource; grant it separately.
+                items:
+                  description: |-
+                    ResourceGate: every object of the kind must satisfy the expression. A kind
+                    with no objects passes. An object the expression cannot evaluate fails.
+                  properties:
+                    apiVersion:
+                      description: e.g. "longhorn.io/v1beta2", or "v1" for the core
+                        group.
+                      minLength: 1
+                      type: string
+                    expression:
+                      description: |-
+                        CEL returning a bool, with the object as `object`, e.g.
+                        `object.status.state != "attached" || object.status.robustness == "healthy"`.
+                      minLength: 1
+                      type: string
+                    kind:
+                      description: e.g. "Volume".
+                      minLength: 1
+                      type: string
+                    name:
+                      description: Shown in status when the gate blocks.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    namespace:
+                      description: 'Only objects in this namespace. Empty: all namespaces.
+                        Ignored for a cluster-scoped kind.'
+                      type: string
+                  required:
+                  - apiVersion
+                  - expression
+                  - kind
+                  - name
+                  type: object
+                maxItems: 16
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               installerImageBase:
                 description: |-
                   Installer image without tag, for every node. Empty: the node's own Image

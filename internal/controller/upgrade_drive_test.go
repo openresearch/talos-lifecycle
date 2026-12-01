@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	talosruntime "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -566,5 +567,129 @@ func TestHoldAnnotationStopsTheKubernetesUpgrade(t *testing.T) {
 	if stored.Status.Reason != reasonNodeHeld || len(talos.rollouts) != 0 {
 		t.Errorf("plan = %s/%s (%s), rollouts = %d, want Waiting/%s and none",
 			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.rollouts), reasonNodeHeld)
+	}
+}
+
+func TestResourceGateStopsAndReleasesTheTalosUpgrade(t *testing.T) {
+	ctx := context.Background()
+
+	plan := &upgradev1alpha1.UpgradePlan{
+		ObjectMeta: metav1.ObjectMeta{Name: upgradev1alpha1.UpgradePlanName},
+		Spec: upgradev1alpha1.UpgradePlanSpec{
+			TalosVersion: talos1142, InstallerImageBase: "example.com/installer",
+			Gates: []upgradev1alpha1.ResourceGate{{
+				Name: "storage", APIVersion: "v1", Kind: "ConfigMap", Namespace: "storage",
+				Expression: `object.data.healthy == "true"`,
+			}},
+		},
+	}
+	state := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "volume-0", Namespace: "storage"},
+		Data:       map[string]string{"healthy": "false"},
+	}
+	c := fake.NewClientBuilder().WithScheme(upgradeScheme(t)).WithObjects(plan, heldWorker("false"), state).
+		WithStatusSubresource(&upgradev1alpha1.UpgradePlan{}).Build()
+	talos := &fakeTalos{version: "v1.14.0", healthy: true}
+	r := &UpgradePlanReconciler{Client: c, talos: talos}
+
+	stored := reconcileAndGet(t, r)
+	if stored.Status.Reason != reasonWaitingForGate || len(talos.upgrades) != 0 {
+		t.Fatalf("plan = %s/%s (%s), upgrade calls = %d, want Waiting/%s and none",
+			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.upgrades), reasonWaitingForGate)
+	}
+
+	if got := testutil.ToFloat64(metricGateWaiting.WithLabelValues("storage")); got != 1 {
+		t.Errorf("gate_waiting{gate=storage} = %v, want 1 while the gate blocks", got)
+	}
+
+	state.Data["healthy"] = "true"
+	if err := c.Update(ctx, state); err != nil {
+		t.Fatal(err)
+	}
+
+	stored = reconcileAndGet(t, r)
+	if len(talos.upgrades) != 1 || stored.Status.Nodes[0].Phase != upgradev1alpha1.NodePhaseUpgrading {
+		t.Errorf("upgrade calls = %d, node %s (%s), want 1 and Upgrading once the gate passes",
+			len(talos.upgrades), stored.Status.Nodes[0].Phase, stored.Status.Nodes[0].Message)
+	}
+
+	if n := testutil.CollectAndCount(metricGateWaiting); n != 0 {
+		t.Errorf("gate_waiting has %d series after the gate passed, want none", n)
+	}
+}
+
+func TestInvalidResourceGateBlocksTheKubernetesUpgrade(t *testing.T) {
+	plan := &upgradev1alpha1.UpgradePlan{
+		ObjectMeta: metav1.ObjectMeta{Name: upgradev1alpha1.UpgradePlanName},
+		Spec: upgradev1alpha1.UpgradePlanSpec{
+			KubernetesVersion: k8s1359,
+			Gates: []upgradev1alpha1.ResourceGate{{
+				Name: "volumes", APIVersion: "v1", Kind: "ConfigMap", Expression: "object.data ==",
+			}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(upgradeScheme(t)).WithObjects(plan, heldWorker("false")).
+		WithStatusSubresource(&upgradev1alpha1.UpgradePlan{}).Build()
+	talos := &fakeTalos{version: talos1142, controlPlane: "v1.34.2", healthy: true}
+	r := &UpgradePlanReconciler{Client: c, talos: talos}
+
+	stored := reconcileAndGet(t, r)
+	if stored.Status.Reason != reasonGateInvalid || len(talos.rollouts) != 0 {
+		t.Errorf("plan = %s/%s (%s), rollouts = %d, want Waiting/%s and none",
+			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.rollouts), reasonGateInvalid)
+	}
+
+	if got := testutil.ToFloat64(metricPlanBlocked.WithLabelValues(reasonGateInvalid)); got != 1 {
+		t.Errorf("plan_blocked{reason=%s} = %v, want 1", reasonGateInvalid, got)
+	}
+
+	if n := testutil.CollectAndCount(metricGateWaiting); n != 0 {
+		t.Errorf("gate_waiting has %d series for an invalid gate, want none: it alerts as blocked", n)
+	}
+}
+
+// The gate passed in startNext, then went false while the start was prepared
+// (an etcd snapshot can take minutes): the start must not be recorded.
+func TestUpgradeLoopRechecksGatesBeforeIntent(t *testing.T) {
+	ctx := context.Background()
+
+	up := upgradePlanWith(upgradev1alpha1.PlanPhaseWaiting, upgradev1alpha1.NodePhasePending)
+	up.Spec.TalosVersion = talos1142
+	up.Spec.InstallerImageBase = "example.com/installer"
+	up.Spec.Gates = []upgradev1alpha1.ResourceGate{{
+		Name: "storage", APIVersion: "v1", Kind: "ConfigMap", Namespace: "storage",
+		Expression: `object.data.healthy == "true"`,
+	}}
+	up.Status.Nodes[0].CurrentVersion = "v1.14.0"
+	state := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "volume-0", Namespace: "storage"},
+		Data:       map[string]string{"healthy": "false"},
+	}
+
+	c := fake.NewClientBuilder().WithScheme(upgradeScheme(t)).WithObjects(up, state).
+		WithStatusSubresource(&upgradev1alpha1.UpgradePlan{}).Build()
+	talos := &fakeTalos{version: "v1.14.0", healthy: true}
+	r := &UpgradePlanReconciler{Client: c, talos: talos}
+
+	var plan upgradev1alpha1.UpgradePlan
+	if err := c.Get(ctx, client.ObjectKeyFromObject(up), &plan); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.startNodeUpgrade(ctx, &plan, &plan.Status.Nodes[0]); err != nil {
+		t.Fatalf("startNodeUpgrade: %v", err)
+	}
+
+	var stored upgradev1alpha1.UpgradePlan
+	if err := c.Get(ctx, client.ObjectKeyFromObject(up), &stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := stored.Status.Nodes[0].Phase; got != upgradev1alpha1.NodePhasePending || len(talos.upgrades) != 0 {
+		t.Errorf("stored phase = %q, upgrade calls = %d, want Pending and none", got, len(talos.upgrades))
+	}
+
+	if plan.Status.Reason != reasonWaitingForGate {
+		t.Errorf("reason = %q, want %q", plan.Status.Reason, reasonWaitingForGate)
 	}
 }
