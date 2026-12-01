@@ -630,3 +630,49 @@ func TestInvalidResourceGateBlocksTheKubernetesUpgrade(t *testing.T) {
 			stored.Status.Phase, stored.Status.Reason, stored.Status.Message, len(talos.rollouts), reasonGateInvalid)
 	}
 }
+
+// The gate passed in startNext, then went false while the start was prepared
+// (an etcd snapshot can take minutes): the start must not be recorded.
+func TestUpgradeLoopRechecksGatesBeforeIntent(t *testing.T) {
+	ctx := context.Background()
+
+	up := upgradePlanWith(upgradev1alpha1.PlanPhaseWaiting, upgradev1alpha1.NodePhasePending)
+	up.Spec.TalosVersion = talos1142
+	up.Spec.InstallerImageBase = "example.com/installer"
+	up.Spec.Gates = []upgradev1alpha1.ResourceGate{{
+		Name: "storage", APIVersion: "v1", Kind: "ConfigMap", Namespace: "storage",
+		Expression: `object.data.healthy == "true"`,
+	}}
+	up.Status.Nodes[0].CurrentVersion = "v1.14.0"
+	state := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "volume-0", Namespace: "storage"},
+		Data:       map[string]string{"healthy": "false"},
+	}
+
+	c := fake.NewClientBuilder().WithScheme(upgradeScheme(t)).WithObjects(up, state).
+		WithStatusSubresource(&upgradev1alpha1.UpgradePlan{}).Build()
+	talos := &fakeTalos{version: "v1.14.0", healthy: true}
+	r := &UpgradePlanReconciler{Client: c, talos: talos}
+
+	var plan upgradev1alpha1.UpgradePlan
+	if err := c.Get(ctx, client.ObjectKeyFromObject(up), &plan); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.startNodeUpgrade(ctx, &plan, &plan.Status.Nodes[0]); err != nil {
+		t.Fatalf("startNodeUpgrade: %v", err)
+	}
+
+	var stored upgradev1alpha1.UpgradePlan
+	if err := c.Get(ctx, client.ObjectKeyFromObject(up), &stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := stored.Status.Nodes[0].Phase; got != upgradev1alpha1.NodePhasePending || len(talos.upgrades) != 0 {
+		t.Errorf("stored phase = %q, upgrade calls = %d, want Pending and none", got, len(talos.upgrades))
+	}
+
+	if plan.Status.Reason != reasonWaitingForGate {
+		t.Errorf("reason = %q, want %q", plan.Status.Reason, reasonWaitingForGate)
+	}
+}

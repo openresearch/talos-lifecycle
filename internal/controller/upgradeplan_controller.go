@@ -286,17 +286,9 @@ func (r *UpgradePlanReconciler) startNext(
 		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
 	}
 
-	// uncached: gated kinds are not in the manager's cache, and a stale read here is unsafe
-	if gate, err := resourceGates(ctx, uncached(r.APIReader, r.Client), plan.Spec.Gates); err != nil {
+	if wait, err := r.waitForGates(ctx, plan); err != nil {
 		return ctrl.Result{}, err
-	} else if !gate.passed() {
-		reason := reasonWaitingForGate
-		if gate.invalid {
-			reason = reasonGateInvalid
-		}
-
-		r.setPhase(plan, upgradev1alpha1.PlanPhaseWaiting, reason, gate.reason)
-
+	} else if wait {
 		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
 	}
 
@@ -355,6 +347,25 @@ func (r *UpgradePlanReconciler) startNext(
 		fmt.Sprintf("upgrading kubernetes to %s", plan.Spec.KubernetesVersion))
 
 	return r.startKubernetesUpgrade(ctx, plan)
+}
+
+// waitForGates checks spec.gates and sets the plan Waiting if one blocks. Like
+// yieldToConfig it runs again right before a start is persisted.
+func (r *UpgradePlanReconciler) waitForGates(ctx context.Context, plan *upgradev1alpha1.UpgradePlan) (bool, error) {
+	// uncached: gated kinds are not in the manager's cache, and a stale read here is unsafe
+	gate, err := resourceGates(ctx, uncached(r.APIReader, r.Client), plan.Spec.Gates)
+	if err != nil || gate.passed() {
+		return false, err
+	}
+
+	reason := reasonWaitingForGate
+	if gate.invalid {
+		reason = reasonGateInvalid
+	}
+
+	r.setPhase(plan, upgradev1alpha1.PlanPhaseWaiting, reason, gate.reason)
+
+	return true, nil
 }
 
 // yieldToConfig is called again right before a start is persisted: the gates can take minutes.

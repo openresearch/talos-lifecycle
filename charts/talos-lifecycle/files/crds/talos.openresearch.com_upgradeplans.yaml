@@ -92,8 +92,8 @@ spec:
                   controller needs get and list on each gated resource; grant it separately.
                 items:
                   description: |-
-                    ResourceGate: every object of the kind must satisfy the expression. No
-                    objects pass. An object the expression cannot evaluate fails.
+                    ResourceGate: every object of the kind must satisfy the expression. A kind
+                    with no objects passes. An object the expression cannot evaluate fails.
                   properties:
                     apiVersion:
                       description: e.g. "longhorn.io/v1beta2", or "v1" for the core
@@ -116,8 +116,8 @@ spec:
                       minLength: 1
                       type: string
                     namespace:
-                      description: 'Only objects in this namespace. Empty: all namespaces,
-                        or a cluster-scoped kind.'
+                      description: 'Only objects in this namespace. Empty: all namespaces.
+                        Ignored for a cluster-scoped kind.'
                       type: string
                   required:
                   - apiVersion

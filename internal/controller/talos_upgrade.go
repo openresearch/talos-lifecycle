@@ -75,6 +75,12 @@ func (r *UpgradePlanReconciler) startNodeUpgrade(
 		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
 	}
 
+	if wait, err := r.waitForGates(ctx, plan); err != nil {
+		return ctrl.Result{}, err
+	} else if wait {
+		return ctrl.Result{RequeueAfter: clusterCheckInterval}, nil
+	}
+
 	// persisted first, so after a restart the node is polled, not sent a second upgrade
 	transition(node, upgradev1alpha1.NodePhaseUpgrading, "upgrade starting")
 	node.StartedAt = metav1.Now()

@@ -32,18 +32,29 @@ import (
 // a gate expression is a short predicate; this only stops a runaway one
 const gateCostLimit = 1_000_000
 
-// resourceGates checks spec.gates in order and reports the first that blocks.
-// Everything an operator can fix (unknown kind, missing RBAC, bad expression)
-// is a gate, not an error: the plan waits and says why.
+// resourceGates checks every gate and reports an invalid one first, then the
+// first that blocks: a gate that is only waiting must not hide one that never
+// clears. Everything an operator can fix (unknown kind, missing RBAC, bad
+// expression) is a gate, not an error: the plan waits and says why.
 func resourceGates(ctx context.Context, c client.Reader, gates []upgradev1alpha1.ResourceGate) (gateResult, error) {
+	var first gateResult
+
 	for i := range gates {
 		result, err := resourceGate(ctx, c, &gates[i])
-		if err != nil || !result.passed() {
-			return result, err
+		if err != nil {
+			return gateResult{}, err
+		}
+
+		if result.invalid {
+			return result, nil
+		}
+
+		if first.passed() {
+			first = result
 		}
 	}
 
-	return gateResult{}, nil
+	return first, nil
 }
 
 func resourceGate(ctx context.Context, c client.Reader, gate *upgradev1alpha1.ResourceGate) (gateResult, error) {

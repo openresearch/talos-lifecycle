@@ -115,9 +115,11 @@ spec:
 ```
 
 The plan waits with reason `WaitingForGate` and names the first failing
-object. No objects pass; an object the expression cannot evaluate fails. A
-gate that cannot work (unknown kind, no permission, bad expression) waits
-with `GateInvalid` and raises `TalosUpgradePlanBlocked`.
+object. Gates are checked before a step and again right before it is
+recorded as started. A kind with no objects passes; an object the expression
+cannot evaluate fails. A gate that cannot work (unknown kind or version, no
+permission, bad expression) waits with `GateInvalid` and raises
+`TalosUpgradePlanBlocked`, even while another gate is waiting.
 
 The controller reads gated kinds with its own ServiceAccount, so grant it
 `get` and `list` on each, next to the plan:

@@ -154,8 +154,8 @@ type UpgradePlanSpec struct {
 	Gates []ResourceGate `json:"gates,omitempty"`
 }
 
-// ResourceGate: every object of the kind must satisfy the expression. No
-// objects pass. An object the expression cannot evaluate fails.
+// ResourceGate: every object of the kind must satisfy the expression. A kind
+// with no objects passes. An object the expression cannot evaluate fails.
 type ResourceGate struct {
 	// Shown in status when the gate blocks.
 	// +kubebuilder:validation:MinLength=1
@@ -170,7 +170,7 @@ type ResourceGate struct {
 	// +kubebuilder:validation:MinLength=1
 	Kind string `json:"kind"`
 
-	// Only objects in this namespace. Empty: all namespaces, or a cluster-scoped kind.
+	// Only objects in this namespace. Empty: all namespaces. Ignored for a cluster-scoped kind.
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
 

@@ -174,6 +174,11 @@ func TestResourceGatesEnvtest(t *testing.T) {
 		}, "gate b: 1 of 1 ConfigMap fail, first ConfigMap gate-b/state", false},
 		{"all namespaces block", []upgradev1alpha1.ResourceGate{gate("all", "v1", "ConfigMap", "")}, "ConfigMap gate-b/state", false},
 		{"unknown kind", []upgradev1alpha1.ResourceGate{gate("lh", "longhorn.io/v1beta2", "Volume", "")}, "is not served", true},
+		{"unknown version of a known group", []upgradev1alpha1.ResourceGate{gate("v", "apps/v9", "Deployment", "")}, "is not served", true},
+		{"invalid is not hidden by a waiting gate", []upgradev1alpha1.ResourceGate{
+			gate("b", "v1", "ConfigMap", "gate-b"),
+			gate("lh", "longhorn.io/v1beta2", "Volume", ""),
+		}, "gate lh:", true},
 		{"bad expression", []upgradev1alpha1.ResourceGate{{Name: "x", APIVersion: "v1", Kind: "ConfigMap", Expression: "=="}}, "invalid expression", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
